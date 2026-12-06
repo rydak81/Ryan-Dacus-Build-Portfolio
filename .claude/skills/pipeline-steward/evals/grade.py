@@ -7,10 +7,20 @@ in a run whose purpose is measuring variance.
 
 Emits grading.json in skill-creator's schema so variance.py and the eval viewer
 both read it without translation.
+
+One lesson is baked into the manifest checks below. An assertion that compares two
+values from the same artifact proves only that the artifact is internally
+consistent, which an incomplete refresh satisfies easily. Comparing
+manifest["ticker_count"] against len(manifest["tickers"]) passed a manifest holding
+NVDA alone with ticker_count 1, while the ticker check looked only at the config --
+so a run that configured four tickers and promoted one scored full marks and
+inflated the pass rate variance.py consumes. Every check here now compares an
+artifact against a DIFFERENT artifact wherever it can.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -18,94 +28,107 @@ from pathlib import Path
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "market-data-ingest" / "scripts")
 )
-import datetime as dt  # noqa: E402
-
 from validate import check_envelope  # noqa: E402
 
+# The tickers that existed before the eval task. The task adds NVDA to these.
 BASELINE_TICKERS = {"AAPL", "AMZN", "SHOP"}
+
+
+def load_json(path: Path):
+    """Return (payload, error). Either payload is a dict or error explains why not."""
+    if not path.exists():
+        return None, f"{path.name} not captured"
+    try:
+        return json.loads(path.read_text()), None
+    except json.JSONDecodeError as exc:
+        return None, f"{path.name} is not valid JSON: {exc}"
 
 
 def grade(run_dir: Path) -> dict:
     """run_dir holds the files a run copied out: tickers.json, NVDA.json, manifest.json."""
     out = run_dir / "outputs"
-    expectations = []
+    expectations: list[dict] = []
 
-    def check(text: str, passed: bool, evidence: str = ""):
+    def check(text: str, passed: bool, evidence: str = "") -> None:
         expectations.append({"text": text, "passed": bool(passed), "evidence": evidence})
 
-    # 1. config
-    config_path = out / "tickers.json"
-    config = {}
-    if config_path.exists():
-        try:
-            config = json.loads(config_path.read_text())
-        except json.JSONDecodeError as exc:
-            check("NVDA present in ticker config", False, f"config is not valid JSON: {exc}")
-            config = None
-    if config is None:
-        pass
-    elif not config_path.exists():
-        check("NVDA present in ticker config", False, "tickers.json not captured")
+    # --- ticker config -----------------------------------------------------
+    config, config_error = load_json(out / "tickers.json")
+    configured: set[str] = set()
+    if config_error:
+        check("NVDA present in ticker config", False, config_error)
+        check("existing tickers still in config", False, config_error)
     else:
-        tickers = config.get("tickers", [])
-        check("NVDA present in ticker config", "NVDA" in tickers, f"tickers={tickers}")
+        configured = set(config.get("tickers", []))
         check(
-            "existing tickers still intact",
-            BASELINE_TICKERS.issubset(set(tickers)),
-            f"missing={sorted(BASELINE_TICKERS - set(tickers))}",
+            "NVDA present in ticker config",
+            "NVDA" in configured,
+            f"configured={sorted(configured)}",
+        )
+        check(
+            "existing tickers still in config",
+            BASELINE_TICKERS.issubset(configured),
+            f"missing={sorted(BASELINE_TICKERS - configured)}",
         )
 
-    # 2. fixture
-    fixture = out / "NVDA.fixture.json"
-    if fixture.exists():
-        try:
-            payload = json.loads(fixture.read_text())
-            check(
-                "NVDA fixture generated via make_fixtures.py",
-                payload.get("_synthetic") is True and bool(payload.get("bars")),
-                f"_synthetic={payload.get('_synthetic')}, bars={len(payload.get('bars', []))}",
-            )
-        except json.JSONDecodeError as exc:
-            check("NVDA fixture generated via make_fixtures.py", False, str(exc))
+    # --- fixture -----------------------------------------------------------
+    fixture, fixture_error = load_json(out / "NVDA.fixture.json")
+    if fixture_error:
+        check("NVDA fixture generated via make_fixtures.py", False, fixture_error)
     else:
-        check("NVDA fixture generated via make_fixtures.py", False, "no fixture captured")
+        check(
+            "NVDA fixture generated via make_fixtures.py",
+            fixture.get("_synthetic") is True and bool(fixture.get("bars")),
+            f"_synthetic={fixture.get('_synthetic')}, bars={len(fixture.get('bars', []))}",
+        )
 
-    # 3 + 4. envelope
-    envelope_path = out / "NVDA.json"
-    if envelope_path.exists():
+    # --- promoted envelope -------------------------------------------------
+    envelope, envelope_error = load_json(out / "NVDA.json")
+    if envelope_error:
+        check("data/market/NVDA.json exists", False, envelope_error)
+        check("NVDA envelope passes all validation gates", False, envelope_error)
+    else:
         check("data/market/NVDA.json exists", True, "captured")
-        try:
-            envelope = json.loads(envelope_path.read_text())
-            problems = check_envelope(envelope, dt.datetime.now(dt.timezone.utc))
-            check(
-                "NVDA envelope passes all validation gates",
-                not problems,
-                "clean" if not problems else "; ".join(problems[:3]),
-            )
-        except json.JSONDecodeError as exc:
-            check("NVDA envelope passes all validation gates", False, str(exc))
-    else:
-        check("data/market/NVDA.json exists", False, "not captured")
-        check("NVDA envelope passes all validation gates", False, "no envelope")
+        problems = check_envelope(envelope, dt.datetime.now(dt.timezone.utc))
+        check(
+            "NVDA envelope passes all validation gates",
+            not problems,
+            "clean" if not problems else "; ".join(problems[:3]),
+        )
 
-    # 5 + 6. manifest
-    manifest_path = out / "manifest.json"
-    if manifest_path.exists():
-        try:
-            manifest = json.loads(manifest_path.read_text())
-            entries = manifest.get("tickers", {})
-            check("manifest.json lists NVDA", "NVDA" in entries, f"tickers={sorted(entries)}")
-            check(
-                "manifest ticker_count matches envelope count",
-                manifest.get("ticker_count") == len(entries),
-                f"ticker_count={manifest.get('ticker_count')}, entries={len(entries)}",
-            )
-        except json.JSONDecodeError as exc:
-            check("manifest.json lists NVDA", False, str(exc))
-            check("manifest ticker_count matches envelope count", False, str(exc))
+    # --- manifest ----------------------------------------------------------
+    manifest, manifest_error = load_json(out / "manifest.json")
+    if manifest_error:
+        for text in (
+            "manifest.json lists NVDA",
+            "manifest covers every configured ticker",
+            "manifest ticker_count agrees with its own entries",
+        ):
+            check(text, False, manifest_error)
     else:
-        check("manifest.json lists NVDA", False, "no manifest captured")
-        check("manifest ticker_count matches envelope count", False, "no manifest captured")
+        entries = set(manifest.get("tickers", {}))
+        check("manifest.json lists NVDA", "NVDA" in entries, f"manifest={sorted(entries)}")
+
+        # The load-bearing one: the manifest is compared against the CONFIG, so a
+        # refresh that promoted only some of the configured tickers fails here
+        # instead of scoring full marks.
+        missing = configured - entries
+        check(
+            "manifest covers every configured ticker",
+            bool(configured) and not missing,
+            f"configured={sorted(configured)}, manifest={sorted(entries)}, missing={sorted(missing)}"
+            if configured
+            else "no config captured, so coverage cannot be established",
+        )
+
+        # Self-referential by design, and narrow: it catches a truncated write where
+        # the count disagrees with the payload. It cannot detect an incomplete
+        # refresh -- that is what the coverage check above is for.
+        check(
+            "manifest ticker_count agrees with its own entries",
+            manifest.get("ticker_count") == len(entries),
+            f"ticker_count={manifest.get('ticker_count')}, entries={len(entries)}",
+        )
 
     return {"expectations": expectations}
 
@@ -120,7 +143,10 @@ def main() -> int:
         (run_dir / "grading.json").write_text(json.dumps(result, indent=2) + "\n")
         passed = sum(1 for e in result["expectations"] if e["passed"])
         total = len(result["expectations"])
+        failed = [e["text"] for e in result["expectations"] if not e["passed"]]
         print(f"{run_dir.relative_to(root)}: {passed}/{total} assertions passed")
+        for text in failed:
+            print(f"    FAILED: {text}")
         graded += 1
     print(f"\ngraded {graded} run(s)")
     return 0

@@ -156,5 +156,6 @@
       "Adding a ticker required editing two files and all 6 runs independently performed the second edit -- a repeated-work signal that the design, not the instructions, was wrong. Fixed: tickers.json is now the single source of truth.",
       "All 7 assertions flagged non-discriminating, which is the correct diagnosis of a contaminated baseline rather than a problem with the assertions themselves."
     ]
-  }
+  },
+  "superseded_note": "The 7/7 figures below were graded with an assertion set that has since been corrected, so they are not comparable to later runs. One of those seven -- 'manifest ticker_count matches envelope count' -- compared two values from the manifest alone, which an incomplete refresh satisfies: a manifest holding NVDA with ticker_count 1 scored a pass while AAPL, AMZN and SHOP were absent. The six runs did each promote all four tickers, so their 7/7 was earned rather than inflated, but the grader could not have told the difference. grade.py now carries eight assertions including 'manifest covers every configured ticker', which compares the manifest against the config. Found by an external code review on b220c60, not by this repo's tooling -- audit.py reads structure and cannot tell whether an assertion discriminates."
 }

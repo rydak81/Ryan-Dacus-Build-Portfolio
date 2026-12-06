@@ -87,9 +87,14 @@ def reconcile(entries: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         # A finding logged with status=resolved is a find-and-fix in one pass -- by
         # far the most common case in practice. It resolves itself at its own seq, so
         # it still appears in the summary instead of disappearing into the void.
+        #
+        # Assign rather than setdefault: the same fault fixed twice (same id, two
+        # self-resolved entries) used to keep the FIRST seq, leaving the second entry
+        # at seq > resolution_seq and reported as recurring -- so the loop kept
+        # prioritizing a fault whose own log entry records it as fixed.
         latest[entry_id] = (seq, entry)
         if is_resolution:
-            resolved_at_seq.setdefault(entry_id, seq)
+            resolved_at_seq[entry_id] = seq
 
     open_items, resolved, recurring = [], [], []
     for entry_id, (seq, entry) in latest.items():

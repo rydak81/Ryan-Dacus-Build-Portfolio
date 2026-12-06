@@ -138,6 +138,26 @@ Log the reasoning, not just the symptom. "Pass rate was 50%" is worth almost not
 to the next run; "the instruction said 'check the path' without saying relative to
 what" is worth the whole entry.
 
+## Testing the steward itself
+
+`audit.py` reads structure; it cannot tell whether `reconcile()` orders the log
+correctly or whether an assertion actually discriminates. That logic decides what the
+loop prioritizes and whether a run counts as passing, so it has its own tests:
+
+```bash
+python3 .claude/skills/pipeline-steward/tests/test_steward.py
+```
+
+Run it after touching `findings.py` or `evals/grade.py`. Two bugs reached review
+before these existed — a fault self-resolved twice reported as recurring, so the loop
+kept prioritizing a fixed fault; and a manifest assertion that compared the manifest
+to itself, so an incomplete refresh scored full marks. Both are cases in that file now.
+
+The lesson generalizes beyond those two: **an assertion comparing two values from the
+same artifact proves only internal consistency.** When you add one, check it against a
+different artifact — the config, the captured envelopes, the fixture — or it will pass
+for a run that did almost nothing.
+
 ## When to stop
 
 Stop when pass rate is where you need it and the remaining variance has an
