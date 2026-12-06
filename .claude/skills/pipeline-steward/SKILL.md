@@ -130,9 +130,19 @@ python3 .claude/skills/pipeline-steward/scripts/findings.py add \
   --recommendation "state that a path is checked against the repo root, not cwd"
 
 python3 .claude/skills/pipeline-steward/scripts/findings.py resolve \
+  --resolves 59ac0251 284ec120 \
   --summary "make_fixtures.py now documented in market-data-ingest/SKILL.md" \
   --evidence "audit.py clean at warn level"
 ```
+
+`--resolves` is required and takes one or more finding ids — the eight-character
+values in square brackets that `findings.py read` prints, and that `add` echoes when
+it logs. Resolving by id rather than by editing the entry is what keeps the log
+append-only and lets a later re-report of the same fault surface as *recurring*
+rather than as something new.
+
+A finding logged with `--status resolved` needs no separate resolve call: that is
+find-and-fix in one pass, and it closes itself.
 
 Log the reasoning, not just the symptom. "Pass rate was 50%" is worth almost nothing
 to the next run; "the instruction said 'check the path' without saying relative to

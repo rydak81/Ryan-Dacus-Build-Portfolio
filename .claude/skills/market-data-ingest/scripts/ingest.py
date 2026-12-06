@@ -171,6 +171,15 @@ def do_promote(args) -> int:
     The manifest is rebuilt from the files actually present rather than from what we
     think we fetched -- otherwise a promote that silently dropped a file would leave
     the manifest asserting a freshness nothing on disk supports.
+
+    It also reconciles the output against the configured tickers, which is not
+    housekeeping but a deadlock fix. Dropping a ticker from the config stops it being
+    fetched, but its old envelope stayed on disk and kept appearing in every rebuilt
+    manifest. Once that envelope aged past the freshness bound, the freshness gate
+    failed on every subsequent run, so the refresh workflow never reached its commit
+    step and NO ticker's fresh data was ever committed again. Removing a ticker
+    permanently broke the pipeline. The contract now is that data/market/ holds
+    exactly the configured tickers plus the manifest.
     """
     staging = Path(args.staging)
     out = Path(args.out)
@@ -185,6 +194,31 @@ def do_promote(args) -> int:
     for path in staged:
         shutil.copy2(path, out / path.name)
         print(f"  promoted {path.name}")
+
+    # Fail safe: with no readable config we cannot tell an orphan from a ticker we
+    # simply did not fetch this run, so remove nothing and say so.
+    configured: set[str] | None = None
+    config_path = Path(args.config)
+    try:
+        configured = set(json.loads(config_path.read_text())["tickers"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        print(
+            f"  warn could not read tickers from {config_path} ({exc}); "
+            "leaving the output directory as-is",
+            file=sys.stderr,
+        )
+
+    if configured is not None:
+        for path in sorted(out.glob("*.json")):
+            if path.name == "manifest.json":
+                continue
+            if path.stem in configured:
+                continue
+            path.unlink()
+            print(
+                f"  removed {path.name}: not in {config_path.name}. Left in place it "
+                "would age past the freshness bound and block every future refresh."
+            )
 
     required = ("ticker", "fetched_at", "bar_count", "resolution", "source")
     entries = {}
@@ -231,7 +265,12 @@ def do_promote(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument(
+        "--config",
+        default=str(DEFAULT_CONFIG),
+        help="Ticker config. Read by --promote as well, to reconcile the output "
+        "directory against the configured tickers.",
+    )
     parser.add_argument("--source", choices=sorted(FETCHERS), default="massive")
     parser.add_argument("--staging", default=str(DEFAULT_STAGING))
     parser.add_argument("--out", default=str(DEFAULT_OUT))

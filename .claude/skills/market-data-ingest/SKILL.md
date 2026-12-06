@@ -156,6 +156,31 @@ people. Deriving the series from the symbol makes it the same for everyone.
 Keep the list small and deliberate; every ticker is one API call per refresh, and
 the free tier rate-limits.
 
+## Removing a ticker
+
+Remove it from `tickers.json` and run the same sequence. The promote step reconciles
+`data/market/` against the config and deletes the envelope for any ticker no longer
+listed, naming each one as it goes.
+
+That deletion is a deadlock fix, not tidiness. `manifest.json` is rebuilt from the
+files on disk, so a removed ticker's envelope used to keep appearing in it while
+nothing refreshed it. Once it aged past `--max-age-hours`, the freshness gate failed
+on *every* subsequent run, the refresh workflow never reached its commit step, and no
+ticker's fresh data was committed again. Removing one ticker broke the whole pipeline,
+silently and permanently.
+
+The contract now: `data/market/` holds exactly the configured tickers plus the
+manifest. Two guards on it — a ticker still in the config is never deleted however
+stale, because staleness is for the freshness gate to report rather than for promote
+to hide; and if the config cannot be read, promote deletes nothing and warns, since it
+then cannot tell an orphan from a ticker this run simply did not fetch.
+
+```bash
+python3 .claude/skills/market-data-ingest/tests/test_promote.py
+```
+
+covers all three cases. Run it after touching the promote path.
+
 ## Reporting
 
 When you finish a run, state: how many tickers fetched, how many gates failed and

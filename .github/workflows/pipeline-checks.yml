@@ -39,6 +39,9 @@ jobs:
       - name: Validator self-tests
         run: python3 .claude/skills/market-data-ingest/tests/test_gates.py
 
+      - name: Promote reconciliation tests
+        run: python3 .claude/skills/market-data-ingest/tests/test_promote.py
+
       - name: Steward self-tests
         run: python3 .claude/skills/pipeline-steward/tests/test_steward.py
 

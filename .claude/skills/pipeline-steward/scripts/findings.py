@@ -147,7 +147,13 @@ def summarize(entries: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """Exposed so tests can check the commands SKILL.md documents still parse.
+
+    A documented command that no longer matches the CLI is a silent fault: the loop
+    follows it, argparse exits 2, and findings never get closed. That happened once --
+    `resolve` gained a required --resolves and the SKILL.md example kept the old form.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -165,7 +171,11 @@ def main() -> int:
     resolve.add_argument("--summary", required=True)
     resolve.add_argument("--evidence", default="")
 
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     if args.command == "read":
         print(summarize(read()))

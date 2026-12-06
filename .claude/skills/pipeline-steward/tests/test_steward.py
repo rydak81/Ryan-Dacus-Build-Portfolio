@@ -11,6 +11,8 @@ logic that decides whether a run passed.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -19,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "evals"))
 
-from findings import finding_id, reconcile  # noqa: E402
+from findings import build_parser, finding_id, reconcile  # noqa: E402
 from grade import grade  # noqa: E402
 
 FID = finding_id("design-fault", "a fault")
@@ -149,6 +151,66 @@ GRADE_CASES = [
 ]
 
 
+# --- documented commands must still parse -------------------------------------
+#
+# Finding A's root cause: `resolve` gained a required --resolves and the SKILL.md
+# example kept the old form, so following the documented loop exited 2 and findings
+# were never closed. A broken instruction is as real a fault as broken code, and
+# nothing was checking for it. This extracts every findings.py invocation from the
+# SKILL.md and asserts the live parser accepts it.
+
+SKILL_MD = ROOT / "SKILL.md"
+SUBCOMMANDS = {"read", "add", "resolve"}
+
+
+def documented_invocations() -> list[list[str]]:
+    """Every findings.py invocation in the SKILL.md, as argv lists.
+
+    Shell line-continuations are joined first, because the add and resolve examples
+    span several lines -- and an extractor that silently skipped those would pass
+    while the commands that actually broke went unchecked.
+    """
+    text = SKILL_MD.read_text()
+    joined = re.sub(r"\\\s*\n\s*", " ", text)
+    found = []
+    for line in joined.splitlines():
+        if "findings.py" not in line:
+            continue
+        rest = line.partition("findings.py")[2].strip().rstrip("`").strip()
+        if not rest:
+            continue
+        try:
+            argv = shlex.split(rest)
+        except ValueError:
+            continue
+        if argv and argv[0] in SUBCOMMANDS:
+            found.append(argv)
+    return found
+
+
+def check_documented_commands() -> tuple[int, int]:
+    parser = build_parser()
+    invocations = documented_invocations()
+    passed = 0
+    for argv in invocations:
+        label = " ".join(argv[:2])
+        try:
+            parser.parse_args(argv)
+            print(f"  PASS  SKILL.md documents `findings.py {label} ...` and it parses")
+            passed += 1
+        except SystemExit:
+            print(f"  FAIL  SKILL.md documents `findings.py {label} ...` but the parser rejects it")
+    seen = {argv[0] for argv in invocations}
+    missing = SUBCOMMANDS - seen
+    if missing:
+        print(
+            f"  FAIL  extractor found no example of: {', '.join(sorted(missing))} -- "
+            "either the skill stopped documenting them or the extractor is broken"
+        )
+        return passed, len(invocations) + len(missing)
+    return passed, len(invocations)
+
+
 def main() -> int:
     failures = 0
 
@@ -175,7 +237,11 @@ def main() -> int:
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {detail}")
             failures += 0 if ok else 1
 
-    total = len(RECONCILE_CASES) + len(GRADE_CASES)
+    print("\ndocumented commands:")
+    doc_passed, doc_total = check_documented_commands()
+    failures += doc_total - doc_passed
+
+    total = len(RECONCILE_CASES) + len(GRADE_CASES) + doc_total
     print(f"\n{total - failures}/{total} tests passed")
     return 1 if failures else 0
 
